@@ -42,3 +42,20 @@ https://repo.maven.apache.org/maven2 без менеджеров пакетов 
     .\run.bat --package a:b --version 1 --max-depth abc
     .\run.bat --package A --test-mode --repo nofile.txt
 
+## Этап 2. Сбор данных
+
+Весь код находится в `src/main.py`. Пакет скачивается как POM по пути
+`<repo>/<group/как/путь>/<artifact>/<version>/<artifact>-<version>.pom`,
+XML разбирается через `xml.etree`, подставляются `${свойства}`, версии из
+`dependencyManagement` и родительских POM. Пропускаются зависимости
+со scope `test`, `provided`, `system` и `optional`.
+
+    .\run.bat --package org.apache.httpcomponents:httpclient --version 4.5.14
+
+Пример вывода:
+
+    === Прямые зависимости пакета 'org.apache.httpcomponents:httpclient' (4.5.14) ===
+      - org.apache.httpcomponents:httpcore:4.4.16
+      - commons-logging:commons-logging:1.2
+      - commons-codec:commons-codec:1.11
+    ==================================================================================
