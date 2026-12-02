@@ -2,8 +2,7 @@
 import os
 import unittest
 
-from config import DEFAULT_DEPTH, parse_args
-from errors import ConfigError
+from main import DEFAULT_DEPTH, ConfigError, parse_args
 
 BASE = ["--package", "org.slf4j:slf4j-api", "--version", "2.0.9"]
 THIS_FILE = os.path.abspath(__file__)
