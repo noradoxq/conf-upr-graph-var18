@@ -1,17 +1,93 @@
-@echo off
-setlocal
-set "DIR=%~dp0"
-set "PY=python"
-where python3 >nul 2>&1 && set "PY=python3"
-if "%~1"=="test" (
-    set "PYTHONPATH=%DIR%src"
-    %PY% -m unittest discover -s "%DIR%tests"
-    exit /b %errorlevel%
-)
-if "%~1"=="" (
-    %PY% "%DIR%src\main.py" --package org.slf4j:slf4j-api --version 2.0.9 --max-depth 2 --ascii-tree
-    pause
-    exit /b %errorlevel%
-)
-%PY% "%DIR%src\main.py" %*
-exit /b %errorlevel%
+## depgraph
+
+Инструмент визуализации графа зависимостей Maven-пакетов. Зависимости
+получаются разбором POM-файлов из репозитория
+https://repo.maven.apache.org/maven2 без менеджеров пакетов и библиотек.
+
+# Этап 1:
+
+## Настройки (опции командной строки)
+
+| Опция | Ключ в выводе | Описание |
+|-------|---------------|----------|
+| `--package` | `package_name` | имя пакета
+| `--repo` | `repo_path` | URL репозитория или файл тестового репозитория |
+| `--test-mode` | `mode` | режим тестового репозитория (`test`/`online`) |
+| `--version` | `version` | версия пакета |
+| `--output` | `output_image_path` | имя файла изображения графа (`.png`) |
+| `--ascii-tree` | `ascii_tree` | вывод зависимостей в виде ASCII-дерева |
+| `--max-depth` | `max_depth` | максимальная глубина анализа (по умолчанию 3) |
+
+При запуске выводятся все параметры в формате ключ: значение.
+Ошибки в параметрах выводятся как `Ошибка: ...` с кодом возврата 1.
+
+## Сборка и тесты
+
+    .\run.bat test
+
+## Использование
+
+Запуск без аргументов выполняет демонстрацию с тестовыми параметрами:
+
+    .\run.bat
+
+Запуск с ошибками:
+
+    .\run.bat
+    .\run.bat --package bad --version 1
+    .\run.bat --package a:b
+    .\run.bat --package a:b --version 1 --repo ftp://x
+    .\run.bat --package a:b --version 1 --output g.txt
+    .\run.bat --package a:b --version 1 --max-depth -5
+    .\run.bat --package a:b --version 1 --max-depth abc
+    .\run.bat --package A --test-mode --repo nofile.txt
+
+## Этап 2. Сбор данных
+
+Весь код находится в `src/main.py`. Пакет скачивается как POM по пути
+`<repo>/<group/как/путь>/<artifact>/<version>/<artifact>-<version>.pom`,
+XML разбирается через `xml.etree`, подставляются `${свойства}`, версии из
+`dependencyManagement` и родительских POM. Пропускаются зависимости
+со scope `test`, `provided`, `system` и `optional`.
+
+    .\run.bat --package org.apache.httpcomponents:httpclient --version 4.5.14
+
+Пример вывода:
+
+    === Прямые зависимости пакета 'org.apache.httpcomponents:httpclient' (4.5.14) ===
+      - org.apache.httpcomponents:httpcore:4.4.16
+      - commons-logging:commons-logging:1.2
+      - commons-codec:commons-codec:1.11
+    ==================================================================================
+
+## Этап 3. Основные операции
+
+Граф зависимостей строится обходом в ширину (BFS) с рекурсией: функция
+`_expand` обрабатывает один уровень и рекурсивно вызывает себя для
+следующего. Глубина ограничена `--max-depth` (узлы на предельной глубине
+попадают в граф без своих зависимостей). Посещенные узлы запоминаются,
+поэтому циклические зависимости не приводят к зацикливанию. Ребра циклов
+выводятся отдельным блоком `[!]`.
+
+Тестовый режим: `--test-mode --repo файл`, строки файла вида `A: B C`
+(имена из заглавных латинских букв).
+
+### Сценарии
+
+- `run.bat` - реальный пакет, транзитивный граф.
+- `run_test_tree.bat` - ациклический тестовый граф.
+- `run_test_cycle.bat` - граф с циклом.
+- `run_test_depth.bat` - ограничение глубины.
+
+Пример вывода:
+
+    === Граф зависимостей (BFS) для 'A' ===
+      A -> B
+      B -> C
+      C -> A
+
+    Обнаружены циклические зависимости:
+      [!] A -> B
+      [!] B -> C
+      [!] C -> A
+    =======================================

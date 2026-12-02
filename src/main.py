@@ -301,16 +301,134 @@ def direct_dependencies(repo, node):
     return list(dict.fromkeys(dep for dep in found if dep))
 
 
-def print_dependencies(cfg, deps):
-    """Выводит прямые зависимости пакета в рамке."""
-    title = f"'{cfg.package}' ({cfg.version})"
-    header = f"=== Прямые зависимости пакета {title} ==="
+def parse_test_line(line, number):
+    """Разбирает строку тестового файла, возвращает (имя, зависимости)."""
+    name, sep, rest = line.partition(":")
+    name = name.strip()
+    deps = rest.replace(",", " ").split()
+    names = [name] + deps
+    if not sep or not all(TEST_NAME_RE.fullmatch(item) for item in names):
+        raise DepError(f"строка {number}: ожидается 'A: B C', имена A-Z")
+    return name, deps
 
+
+def load_test_repo(path):
+    """Читает файл тестового репозитория в словарь {пакет: [зависимости]}."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError as err:
+        raise DepError(f"не удалось прочитать {path}: {err}") from err
+    repo = {}
+    for number, line in enumerate(lines, start=1):
+        if line.strip():
+            name, deps = parse_test_line(line, number)
+            repo[name] = deps
+    return repo
+
+
+def make_provider(cfg):
+    """Возвращает корневой узел и функцию получения зависимостей."""
+    if cfg.test_mode:
+        repo = load_test_repo(cfg.repo)
+        if cfg.package not in repo:
+            raise DepError(f"пакет {cfg.package} не найден в {cfg.repo}")
+        return cfg.package, lambda node: repo.get(node, [])
+    root = f"{cfg.package}:{cfg.version}"
+    return root, lambda node: direct_dependencies(cfg.repo, node)
+
+
+class GraphBuilder:
+    """Строит граф зависимостей, обходя его в ширину (BFS с рекурсией)."""
+
+    def __init__(self, get_deps, max_depth):
+        """Принимает функцию получения зависимостей и предел глубины."""
+        self.get_deps = get_deps
+        self.max_depth = max_depth
+        self.graph = {}
+        self.seen = set()
+        self.errors = {}
+
+    def build(self, root):
+        """Возвращает граф {узел: [зависимости]} от корня root."""
+        self.seen.add(root)
+        self._expand([root], 0)
+        return self.graph
+
+    def _children(self, node):
+        """Зависимости узла без повторов; ошибки запоминаются."""
+        try:
+            deps = self.get_deps(node)
+        except DepError as err:
+            self.errors[node] = str(err)
+            return []
+        return list(dict.fromkeys(deps))
+
+    def _expand(self, level, depth):
+        """Обрабатывает один уровень BFS и рекурсивно следующий."""
+        if not level:
+            return
+        following = []
+        for node in level:
+            self.graph.setdefault(node, [])
+            if depth >= self.max_depth:
+                continue
+            for dep in self._children(node):
+                self.graph[node].append(dep)
+                if dep not in self.seen:
+                    self.seen.add(dep)
+                    following.append(dep)
+        self._expand(following, depth + 1)
+
+
+def reachable(graph, start, target):
+    """Проверяет, достижим ли узел target из узла start."""
+    seen = {start}
+    stack = [start]
+    while stack:
+        node = stack.pop()
+        if node == target:
+            return True
+        for dep in graph.get(node, []):
+            if dep not in seen:
+                seen.add(dep)
+                stack.append(dep)
+    return False
+
+
+def cyclic_edges(graph):
+    """Возвращает ребра 'A -> B', лежащие на циклах графа."""
+    return [
+        f"{node} -> {dep}"
+        for node, deps in graph.items()
+        for dep in deps
+        if reachable(graph, dep, node)
+    ]
+
+
+def build_graph(cfg):
+    """Строит граф; ошибки не корневых узлов выводятся как предупреждения."""
+    root, get_deps = make_provider(cfg)
+    builder = GraphBuilder(get_deps, cfg.max_depth)
+    graph = builder.build(root)
+    if root in builder.errors:
+        raise DepError(builder.errors[root])
+    for node, message in builder.errors.items():
+        print(f"Предупреждение: {node}: {message}", file=sys.stderr)
+    return root, graph
+
+
+def print_graph(root, graph):
+    """Выводит граф зависимостей и найденные циклы в рамке."""
+    header = f"=== Граф зависимостей (BFS) для '{root}' ==="
     print(header)
-    for dep in deps:
-        print(f"  - {dep}")
-    if not deps:
-        print("  (зависимостей нет)")
+    for node, deps in graph.items():
+        print(f"  {node} -> {', '.join(deps) if deps else '(нет)'}")
+    cycles = cyclic_edges(graph)
+    if cycles:
+        print("\nОбнаружены циклические зависимости:")
+        for edge in cycles:
+            print(f"  [!] {edge}")
     print("=" * len(header))
 
 
@@ -318,16 +436,14 @@ def main(argv=None):
     """Запускает приложение и возвращает код завершения."""
     try:
         cfg = parse_args(argv)
-        if cfg.test_mode:
-            raise ConfigError("тестовый режим появится на этапе 3")
-        node = f"{cfg.package}:{cfg.version}"
-        deps = direct_dependencies(cfg.repo, node)
+        root, graph = build_graph(cfg)
     except (ConfigError, DepError) as err:
         print(f"Ошибка: {err}", file=sys.stderr)
         return EXIT_ERROR
-    print_dependencies(cfg, deps)
+    print_graph(root, graph)
     return EXIT_OK
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
