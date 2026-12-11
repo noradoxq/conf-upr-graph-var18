@@ -9,7 +9,7 @@ if "%~1"=="test" (
     exit /b %errorlevel%
 )
 if "%~1"=="" (
-    %PY% "%DIR%src\main.py" --package org.slf4j:slf4j-api --version 2.0.9 --max-depth 2 --ascii-tree
+    %PY% "%DIR%src\main.py" --package org.apache.httpcomponents:httpclient --version 4.5.14 --max-depth 3
     pause
     exit /b %errorlevel%
 )
